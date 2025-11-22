@@ -1,0 +1,5 @@
+beat1.mp3
+beat2.mp3
+slow1.mp3
+bassboost.mp3
+cinematic1.mp3
