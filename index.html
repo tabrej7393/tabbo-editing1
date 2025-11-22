@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tabbo Technical Editing — Real 20s Editor + Music + Login</title>
+
+<!-- ffmpeg.wasm -->
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.0/dist/ffmpeg.min.js"></script>
+
+<style>
+  :root{--bg:#071027;--card:#081426;--muted:#9aa6bb;--accent:#7c3aed}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,Roboto,system-ui,-apple-system,Segoe UI,Arial;color:#eaf2ff;background:linear-gradient(180deg,#021226 0%, #071827 80%);min-height:100vh}
+  .wrap{max-width:980px;margin:20px auto;padding:16px}
+  .card{background:var(--card);border-radius:12px;padding:14px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+  .header{display:flex;align-items:center;gap:12px}
+  .logo{width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);display:flex;align-items:center;justify-content:center;font-weight:700}
+  h1{margin:0;font-size:18px}
+  .muted{color:var(--muted);font-size:13px}
+  input,select,button{font-family:inherit}
+  .btn{padding:8px 12px;border-radius:8px;border:none;background:linear-gradient(90deg,var(--accent),#2563eb);color:white;cursor:pointer}
+  .small{font-size:13px;color:var(--muted)}
+  label{display:block;margin:8px 0 6px;font-weight:600}
+  .flex{display:flex;gap:8px;align-items:center}
+  @media(max-width:720px){.header{flex-direction:column;align-items:flex-start}.logo{width:48px;height:48px}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="logo">TT</div>
+      <div>
+        <h1>Tabbo Technical Editing</h1>
+        <div class="muted small">Real editor (20s recommended). Login → Upload → Choose music → Process → Download</div>
+      </div>
+      <div style="margin-left:auto">
+        <button id="btnShowLogin" class="btn">Login</button>
+      </div>
+    </div>
+
+    <div style="height:12px"></div>
+
+    <div id="mainArea"></div>
+
+    <div style="height:14px"></div>
+    <div class="muted small">Note: For full reliability, use files ≤25 seconds.</div>
+  </div>
+
+<script>
+/* ================= CONFIG ================ */
+const ADMIN_ID = 'tabrej12';
+const ADMIN_PASS = 'Zaid@123';
+
+const BUILTIN_MUSIC = [
+  { id: 'beat1', label: 'Beat 1', path: './music/beat1.mp3' },
+  { id: 'beat2', label: 'Beat 2', path: './music/beat2.mp3' },
+  { id: 'slow1', label: 'Slow 1', path: './music/slow1.mp3' },
+  { id: 'bassboost', label: 'Bass Boost', path: './music/bassboost.mp3' },
+  { id: 'cinematic1', label: 'Cinematic', path: './music/cinematic1.mp3' }
+];
+
+const main = document.getElementById('mainArea');
+const { createFFmpeg, fetchFile } = FFmpeg;
+const ffmpeg = createFFmpeg({ log: true });
+
+function loadDB(){ return JSON.parse(localStorage.getItem('tabbo_db_v2') || '{}'); }
+function saveDB(db){ localStorage.setItem('tabbo_db_v2', JSON.stringify(db)); }
+let DB = loadDB();
+if(!DB.users){ DB.users = [{username:'admin', id:ADMIN_ID, role:'admin'}]; DB.uploads = []; saveDB(DB); }
+
+function currentUser(){ return JSON.parse(localStorage.getItem('tabbo_current_user') || 'null'); }
+
+/* ---------- LOGIN PAGE ---------- */
+function showLogin(){
+  main.innerHTML = `
+    <div class="card" style="max-width:520px;margin:auto">
+      <h3>Login</h3>
+      <div class="small muted">Admin ID: <b>${ADMIN_ID}</b> / Password: <b>${ADMIN_PASS}</b></div>
+      <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+        <input id="inpId" placeholder="Enter ID" />
+        <input id="inpPass" type="password" placeholder="Password" />
+        <button id="btnLogin" class="btn">Login</button>
+        <div id="loginMsg" class="small muted"></div>
+      </div>
+    </div>
+  `;
+  document.getElementById('btnLogin').onclick = ()=>{
+
+    const id = document.getElementById('inpId').value.trim();
+    const pass = document.getElementById('inpPass').value;
+
+    if(id === ADMIN_ID && pass === ADMIN_PASS){
+      localStorage.setItem('tabbo_current_user', JSON.stringify({id:ADMIN_ID, role:'admin'}));
+      renderAdmin(); return;
+    }
+
+    if(id && pass){
+      let db = loadDB();
+      if(!db.users.some(u=>u.id===id)){
+        db.users.push({username:id, id:id, role:'user'});
+        saveDB(db);
+      }
+      localStorage.setItem('tabbo_current_user', JSON.stringify({id:id, role:'user'}));
+      renderEditor(); return;
+    }
+
+    document.getElementById('loginMsg').innerText = 'ID aur password daalo';
+  };
+}
+
+/* ---------- ADMIN PANEL ---------- */
+function renderAdmin(){
+  const db = loadDB();
+  const usersHtml = db.users.map(u=>`
+    <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.03)">
+      <div>${u.username} <small class="muted">(${u.role})</small></div>
+      <button data-id="${u.id}" class="btn smallBtn">Delete</button>
+    </div>
+  `).join('');
+
+  main.innerHTML = `
+    <div class="card">
+      <h3>Admin Panel</h3>
+      <h4>Users</h4>
+      ${usersHtml}
+      <button id="btnAddUser" class="btn" style="margin-top:10px">Add User</button>
+      <button id="btnLogout" class="btn" style="margin-top:10px">Logout</button>
+    </div>
+  `;
+
+  document.getElementById('btnAddUser').onclick = ()=>{
+    const name = prompt("Naya user ID:");
+    if(!name) return;
+    let db2 = loadDB(); 
+    db2.users.push({username:name, id:name, role:'user'});
+    saveDB(db2);
+    renderAdmin();
+  };
+
+  document.querySelectorAll('.smallBtn').forEach(btn=>{
+    btn.onclick = ()=>{
+      const id = btn.dataset.id;
+      let db3 = loadDB();
+      db3.users = db3.users.filter(u=>u.id!==id);
+      saveDB(db3);
+      renderAdmin();
+    };
+  });
+
+  document.getElementById('btnLogout').onclick = ()=>{
+    localStorage.removeItem('tabbo_current_user');
+    showLogin();
+  };
+}
+
+/* ---------- EDITOR PAGE ---------- */
+function renderEditor(){
+  const cur = currentUser();
+  main.innerHTML = `
+    <div class="card">
+      <h3>Editing Panel</h3>
+      <div class="small muted">User: <b>${cur.id}</b></div>
+
+      <label>Video Upload:</label>
+      <input id="videoInput" type="file" accept="video/*">
+
+      <label style="margin-top:10px">Music Option</label>
+      <select id="musicChoice">
+        <option value="none">Original audio rakho</option>
+        <option value="upload">Mobile se music upload karo</option>
+        <optgroup label="Built-in">
+          ${BUILTIN_MUSIC.map(m=>`<option value="${m.id}">${m.label}</option>`).join('')}
+        </optgroup>
+      </select>
+
+      <input id="musicUpload" type="file" accept="audio/*" style="display:none;margin-top:8px" />
+
+      <button id="btnProcess" class="btn" style="margin-top:14px">Process</button>
+      <div id="processingStatus" class="small muted" style="margin-top:8px"></div>
+
+      <div id="resultArea" style="margin-top:12px"></div>
+
+      <button id="btnLogout2" class="btn" style="margin-top:20px">Logout</button>
+    </div>
+  `;
+
+  document.getElementById('btnLogout2').onclick = ()=>{ localStorage.removeItem('tabbo_current_user'); showLogin(); };
+
+  const musicChoice = document.getElementById('musicChoice');
+  const musicUpload = document.getElementById('musicUpload');
+  musicChoice.onchange = ()=>{ musicUpload.style.display = musicChoice.value === 'upload' ? 'block' : 'none'; };
+
+  document.getElementById('btnProcess').onclick = ()=>{
+    const vid = document.getElementById('videoInput').files[0];
+    if(!vid){ alert("Video select karo"); return; }
+
+    const choice = musicChoice.value;
+    let musicFile = null;
+    if(choice === 'upload'){
+      musicFile = musicUpload.files[0];
+      if(!musicFile){ alert("Music select karo"); return; }
+    }
+
+    processVideo(vid, choice, musicFile);
+  };
+}
+
+/* ---------- FFmpeg PROCESSING ---------- */
+async function processVideo(videoFile, musicChoiceValue, musicFile){
+
+  const statusEl = document.getElementById('processingStatus');
+  const resultEl = document.getElementById('resultArea');
+  resultEl.innerHTML = "";
+  statusEl.innerText = "Loading editor...";
+
+  if(!ffmpeg.isLoaded()) await ffmpeg.load();
+
+  try {
+    const inputName = "in.mp4";
+    ffmpeg.FS('writeFile', inputName, await fetchFile(videoFile));
+    statusEl.innerText = "Video loaded";
+
+    // Get video duration via HTML element
+    const url = URL.createObjectURL(videoFile);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.src = url;
+    await new Promise(r=>{ v.onloadedmetadata=r; v.onerror=r; });
+    let duration = Math.floor(v.duration) || 20;
+    URL.revokeObjectURL(url);
+
+    if(duration > 25) duration = 25;
+
+    // Segment creation
+    let segments = [];
+    let cur = 0;
+    while(cur < duration){
+      let len = Math.random() > 0.5 ? 3 : 4;
+      if(cur + len > duration) len = duration - cur;
+      segments.push({start:cur,end:cur+len});
+      cur += len;
+    }
+
+    // Cutting clips
+    let clipFiles = [];
+    for(let i=0;i<segments.length;i++){
+      const s = segments[i];
+      const out = `clip${i}.mp4`;
+      await ffmpeg.run('-i', inputName, '-ss', ''+s.start, '-to', ''+s.end, '-c', 'copy', out);
+      clipFiles.push(out);
+      statusEl.innerText = `Clip ${i+1}/${segments.length} ready`;
+    }
+
+    // Shuffle clips
+    clipFiles.sort(()=>Math.random()-0.5);
+
+    // concat list
+    const list = clipFiles.map(f=>`file '${f}'`).join('\n');
+    ffmpeg.FS('writeFile','list.txt', list);
+
+    statusEl.innerText = "Merging clips...";
+    await ffmpeg.run('-f','concat','-safe','0','-i','list.txt','-c','copy','merged.mp4');
+
+    // Music replacement
+    let finalName = 'final.mp4';
+    if(musicChoiceValue === 'none'){
+      await ffmpeg.run('-i','merged.mp4','-c','copy',finalName);
+    }
+    else if(musicChoiceValue === 'upload' && musicFile){
+      ffmpeg.FS('writeFile','music_upload', await fetchFile(musicFile));
+      await ffmpeg.run('-i','merged.mp4','-i','music_upload','-c:v','copy','-map','0:v:0','-map','1:a:0','-shortest',finalName);
+    }
+    else{
+      const mus = BUILTIN_MUSIC.find(m=>m.id===musicChoiceValue);
+      try {
+        const resp = await fetch(mus.path);
+        const arr = await resp.arrayBuffer();
+        ffmpeg.FS('writeFile','music_builtin', new Uint8Array(arr));
+        await ffmpeg.run('-i','merged.mp4','-i','music_builtin','-c:v','copy','-map','0:v:0','-map','1:a:0','-shortest',finalName);
+      } catch(e){
+        await ffmpeg.run('-i','merged.mp4','-c','copy',finalName);
+      }
+    }
+
+    const out = ffmpeg.FS('readFile', finalName);
+    const blob = new Blob([out.buffer], {type:'video/mp4'});
+    const outURL = URL.createObjectURL(blob);
+
+    resultEl.innerHTML = `<a class="btn" href="${outURL}" download="tabbo_edited.mp4">⬇ Download Final Video</a>`;
+    statusEl.innerText = "Done";
+
+  } catch(e){
+    statusEl.innerText = "Error: "+e;
+    alert("Error aaya — video thoda chhota try karo (20s).");
+  }
+}
+
+document.getElementById('btnShowLogin').onclick = showLogin;
+
+if(currentUser()){
+  const u = currentUser();
+  if(u.role==='admin') renderAdmin(); else renderEditor();
+} else showLogin();
+</script>
+</body>
+</html>
